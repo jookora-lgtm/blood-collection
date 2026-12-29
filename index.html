@@ -65,7 +65,7 @@ let live=false,timer;
 async function check(pin){
   if(!db)throw new Error('Supabase 주소와 키를 먼저 넣어 주세요');
   const {data}=await db.auth.getSession();
-  if(!data.session){const {error}=await db.auth.signInWithPassword({email:TEAM_EMAIL,password:pin});if(error)throw new Error('error message')}
+    if(!data.session){const {error}=await db.auth.signInWithPassword({email:TEAM_EMAIL,password:pin});if(error)throw new Error(error.message)}
   if(!live){live=true;const c=db.channel('team');
     ['records','duty','roster'].forEach(table=>c.on('postgres_changes',{event:'*',schema:'public',table},()=>{clearTimeout(timer);timer=setTimeout(refresh,300)}));
     c.subscribe(s=>{if(s==='SUBSCRIBED')refresh()})}
