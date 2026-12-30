@@ -12,6 +12,8 @@ small{color:#999;display:block}
 .ward{background:none;text-align:left;padding:10px 4px;min-height:66px}
 .tag{font-size:14px;font-weight:700;border-radius:20px;padding:5px 10px;white-space:nowrap}
 .s완료{color:#35d475;background:#1d3325}.sHelp{color:#ff7b72;background:#3a2020}.s마지막{color:#f0a830;background:#372b16}.s채혈중{color:#c99bff;background:#2e2240}.s기타{color:#ccc;background:#2c2c2c}
+.s가는중{color:#ffd83d;background:#383010}.s지원도착{color:#63a9ff;background:#182d47}button.go.on{color:#111;background:#ffd83d}button.come.on{background:#1d6fe0}
+@media (prefers-color-scheme:light){.s가는중{color:#6b5300;background:#fff3b0}.s지원도착{color:#1556ad;background:#dbeafe}button.go.on{color:#111;background:#ffd83d}}
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.pad button{font-size:24px;border-radius:40px}
 .pick{display:flex;gap:8px;flex-wrap:wrap}.pick button{flex:1}
 .edit h1{font-size:22px;margin:0}.edit h3{font-size:14px;margin:8px 0 4px}.edit small{font-size:12px}
@@ -65,7 +67,7 @@ let live=false,timer;
 async function check(pin){
   if(!db)throw new Error('Supabase 주소와 키를 먼저 넣어 주세요');
   const {data}=await db.auth.getSession();
-    if(!data.session){const {error}=await db.auth.signInWithPassword({email:TEAM_EMAIL,password:pin});if(error)throw new Error(error.message)}
+  if(!data.session){const {error}=await db.auth.signInWithPassword({email:TEAM_EMAIL,password:pin});if(error)throw new Error(error.message==='Invalid login credentials'?'암호가 맞지 않습니다':error.message)}
   if(!live){live=true;const c=db.channel('team');
     ['records','duty','roster'].forEach(table=>c.on('postgres_changes',{event:'*',schema:'public',table},()=>{clearTimeout(timer);timer=setTimeout(refresh,300)}));
     c.subscribe(s=>{if(s==='SUBSCRIBED')refresh()})}
@@ -73,7 +75,8 @@ async function check(pin){
 // 다른 사람이 바꾸면 보고 있는 화면을 갱신
 function refresh(){
   run(d=>{apply(d);if(view==='board'||(view==='roster'&&!ED))render()}).getData(store.pin);
-  if(view==='stats'&&P)run(x=>{if(x.y===P.y&&x.m===P.m){S=x;render()}}).getStats(store.pin,P.y,P.m);
+  if(view==='stats'&&day)loadDay();
+  else if(view==='stats'&&P)run(x=>{if(x.y===P.y&&x.m===P.m){S=x;render()}}).getStats(store.pin,P.y,P.m);
   if(view==='roster'&&!ED)run(r=>{roster=r;if(view==='roster')render()}).getRoster(store.pin);
 }
 function aggregate(rows,y,m){
@@ -90,10 +93,10 @@ const api={
     const [rec,du]=await Promise.all([q(db.from('records').select('*').gte('day',from)),q(db.from('duty').select('*').gte('day',from))]);
     return {today,wards:WARDS,duty:du.find(x=>x.day===today)?.groups||null,
       names:[...new Set(du.flatMap(x=>x.groups.flat()))].sort(),
-      rows:rec.map(r=>[r.day,r.ward,r.count??'',r.barcode,r.status,r.memo,r.who,r.at,JSON.stringify(r.hist)])};
+      rows:rec.map(r=>[r.day,r.ward,r.count??'',r.barcode,r.status,r.memo,r.who,r.at,JSON.stringify(r.hist),r.support])};
   },
   async save(d){
-    await q(db.from('records').upsert({day:ymd(Date.now()),ward:d.ward,count:d.count===''?null:+d.count,barcode:clean(d.barcode),status:clean(d.status),memo:clean(d.memo),who:clean(d.who)},{onConflict:'day,ward'}));
+    await q(db.from('records').upsert({day:ymd(Date.now()),ward:d.ward,count:d.count===''?null:+d.count,barcode:clean(d.barcode),status:clean(d.status),support:clean(d.support),memo:clean(d.memo),who:clean(d.who)},{onConflict:'day,ward'}));
     return true;
   },
   async getStats(y,m){
@@ -101,6 +104,7 @@ const api={
     do{page=await q(db.from('records').select('day,ward,count,status').gte('day',from).lte('day',to).order('day').order('ward').range(rows.length,rows.length+999));rows=rows.concat(page)}while(page.length===1000);
     return aggregate(rows,y,m);
   },
+  async getDay(d){return q(db.from('records').select('ward,count,who,at').eq('day',d))},
   async putDuty(map){
     await q(db.from('duty').upsert(Object.keys(map).map(k=>({day:+k,groups:map[k].map(names)}))));
     return api.getData();
@@ -181,18 +185,20 @@ function board(){
   (openOnly&&done===all.length?'<p>모든 병동이 완료됐어요.</p>':'')+
   D.wards.map((g,i)=>[g.filter(w=>!openOnly||todayRow(w)[4]!=='완료'),i]).filter(a=>a[0].length).map(([g,i])=>`<small>${i+1}조: ${esc(((D.duty||[])[i]||[]).join(', '))||'담당자 없음'}</small><div class="grid group">${g.map(w=>{const r=todayRow(w),s=r[4];
     const sub=(r[2]===''?'미입력':r[2]+'건')+(r[3]?', 바코드 '+r[3]:'')+(r[5]?', '+r[5]:'')+(pending[w]?' (저장 중)':'');
-    return `<button class="ward flex" onclick="openWard(${w})"><span><b>${w}병동</b><small>${esc(sub)}</small></span>${s?`<span class="tag s${esc(s.replace(' ',''))}">${esc(s)}</span>`:''}</button>`}).join('')}</div>`).join('');
+    return `<button class="ward flex" onclick="openWard(${w})"><span><b>${w}병동</b><small>${esc(sub)}</small></span><span style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">${[s,r[9]].filter(Boolean).map(t=>`<span class="tag s${esc(t.replace(' ',''))}">${esc(t)}</span>`).join('')}</span></button>`}).join('')}</div>`).join('');
 }
 function history(r){return r?(r[8]?JSON.parse(r[8]):r[6]?[[r[6],r[7],r[2],r[4]]]:[]):[]}
 function addHist(row,prev){row[8]=JSON.stringify([[row[6],row[7],row[2],row[4]],...history(prev)].slice(0,3));return row}
 const hm=t=>new Date(t).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
-function openWard(w){const r=todayRow(w);E={ward:w,hist:history(r),count:String(r[2]),barcode:r[3],status:r[4],memo:r[5],last:r[6]?r[6]+', '+new Date(r[7]).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):'아직 수정 기록이 없습니다'};view='edit';render();scrollTo(0,0)}
+function openWard(w){const r=todayRow(w);E={ward:w,hist:history(r),count:String(r[2]),barcode:r[3],status:r[4],support:r[9]||'',memo:r[5],last:r[6]?r[6]+', '+new Date(r[7]).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):'아직 수정 기록이 없습니다'};view='edit';render();scrollTo(0,0)}
 function key(k){E.count=k==='C'?'':k==='B'?E.count.slice(0,-1):(E.count+k).replace(/^0(?=\d)/,'').slice(0,3);render()}
 function pick(f,v){
   if(f==='status'&&v==='완료'){
     if(E.count===''){$('msg').textContent='채혈 건수를 먼저 입력하세요';scrollTo(0,0);return}
-    E.status=v;save();return}
-  $('msg').textContent='';E[f]=E[f]===v?'':v;render()}
+    E.status=v;E.support='';save();return}
+  $('msg').textContent='';E[f]=E[f]===v?'':v;
+  if(f==='support'&&E.support)E.status='Help';
+  if(E.status!=='Help')E.support='';render()}
 function edit(){
   const picks=(f,a)=>`<div class="pick">${a.map(v=>`<button class="${E[f]===v?'on':''}" onclick="pick('${f}','${v}')">${v}</button>`).join('')}</div>`;
   main.innerHTML=`<div class="edit"><div class="flex"><h1>${E.ward}병동</h1><button onclick="go('board')">‹ 병동</button></div>${E.hist.length?E.hist.map(h=>`<small>${hm(h[1])} ${esc(h[0])}: ${h[2]===''?'건수 미입력':h[2]+'건'}${h[3]?', '+esc(h[3]):''}</small>`).join(''):'<small>아직 수정 기록이 없습니다</small>'}
@@ -200,6 +206,7 @@ function edit(){
   <div class="pad">${[1,2,3,4,5,6,7,8,9,'C',0,'B'].map(k=>`<button onclick="key('${k}')">${k==='C'?'지우기':k==='B'?'⌫':k}</button>`).join('')}</div>
   <h3>바코드 부착</h3>${picks('barcode',['O','X','partial'])}
   <h3>상태</h3><div class="status">${picks('status',['완료','채혈 중','마지막','Help'])}</div>
+  <h3>지원</h3><div class="pick">${[['가는중','go'],['지원도착','come']].map(([v,c])=>`<button class="${c}${E.support===v?' on':''}" onclick="pick('support','${v}')">${v}</button>`).join('')}</div>
   <p><input style="width:92%" placeholder="메모 (환자 정보 금지)" maxlength="60" value="${esc(E.memo)}" oninput="E.memo=this.value"></p>
   <button class="save" onclick="save()">저장</button></div>`;
 }
@@ -210,23 +217,40 @@ const redraw=()=>{if(view==='board'||view==='stats')render()};
 function save(){
   const w=E.ward,row=[D.today,w,E.count===''?'':+E.count,E.barcode,E.status,E.memo,store.name,Date.now()];
   const prev=D.rows.find(r=>r[0]===D.today&&r[1]===w);
-  addHist(row,prev);pending[w]=row;put(row);view='board';$('msg').textContent='';render();scrollTo(0,0);
+  addHist(row,prev);row[9]=E.support;pending[w]=row;put(row);view='board';$('msg').textContent='';render();scrollTo(0,0);
   google.script.run.withSuccessHandler(()=>{if(pending[w]===row){delete pending[w];redraw()}})
   .withFailureHandler(e=>{if(pending[w]!==row)return;delete pending[w];
     if(prev)put(prev);else D.rows=D.rows.filter(r=>r!==row);
     redraw();$('msg').textContent=w+'병동 저장 실패, 다시 입력하세요: '+e.message})
   .save(store.pin,{...E,who:store.name});
 }
-let P,S;
+let P,S,day='',R=null;
+const dayNum=()=>+day.replace(/-/g,'');
+function loadDay(){const d=dayNum();run(x=>{if(d===dayNum()){R=x;if(view==='stats'&&day)render()}}).getDay(store.pin,d)}
+function daily(v){const k=String(D.today);day=v||day||k.slice(0,4)+'-'+k.slice(4,6)+'-'+k.slice(6);R=null;render();loadDay()}
+function dayCsv(){
+  if(!R)return;const f={};
+  R.forEach(r=>{const k=Math.floor(r.ward/10),x=f[k]||(f[k]={n:0,at:0,who:''});x.n+=r.count||0;if(r.at>x.at){x.at=r.at;x.who=r.who}});
+  const cell=v=>'"'+String(v).replace(/^[=+\-@]+/,'').replace(/"/g,'""')+'"';
+  const text='\ufeff날짜,층,건수,마지막 완료(수정) 시간,수정자\n'+Object.keys(f).sort((a,b)=>b-a).map(k=>[day,k+'층',f[k].n,hm(f[k].at),f[k].who].map(cell).join(',')).join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download=`일별통계_${day}.csv`;a.click();
+}
+function dayStats(head){
+  if(!R){main.innerHTML=head+'불러오는 중';return}
+  const floors={};R.forEach(r=>{const k=Math.floor(r.ward/10),x=floors[k]||(floors[k]={n:0,at:0,who:''});x.n+=r.count||0;if(r.at>x.at){x.at=r.at;x.who=r.who}});
+  const list=Object.keys(floors).sort((a,b)=>b-a),last=Math.max(0,...R.map(r=>r.at));
+  main.innerHTML=head+(list.length?`<button onclick="dayCsv()">엑셀로 내보내기</button><p></p><div class="box"><div class="flex"><span>총 <b>${R.reduce((t,r)=>t+(r.count||0),0)}건</b></span><span>마지막 ${hm(last)}</span></div></div><div class="box">${list.map(k=>`<div class="flex group"><span><b>${k}층</b><small>마지막 완료(수정) ${hm(floors[k].at)} ${esc(floors[k].who)}</small></span><b>${floors[k].n}건</b></div>`).join('')}</div>`:'<p>이 날짜의 기록이 없습니다.</p>');
+}
 function loadStats(){
   if(!P){const d=new Date();P={y:d.getFullYear(),m:d.getMonth()+1}}
   S=null;run(x=>{if(x.y===P.y&&x.m===P.m){S=x;if(view==='stats')render()}}).getStats(store.pin,P.y,P.m);
 }
-function period(yearly){P.m=yearly?0:new Date().getMonth()+1;loadStats();render()}
+function period(yearly){day='';P.m=yearly?0:new Date().getMonth()+1;loadStats();render()}
 function move(k){if(P.m){const d=new Date(P.y,P.m-1+k,1);P={y:d.getFullYear(),m:d.getMonth()+1}}else P.y+=k;loadStats();render()}
 function stats(){
   if(!P)return;
-  const head=`<h1>통계</h1><div class="tabs"><button class="${P.m?'on':''}" onclick="period(false)">월간</button><button class="${P.m?'':'on'}" onclick="period(true)">연간</button></div>
+  if(day){dayStats(`<h1>통계</h1><div class="tabs"><button class="on">일별</button><button onclick="period(false)">월간</button><button onclick="period(true)">연간</button></div><p><input type="date" value="${day}" onchange="if(this.value)daily(this.value)"></p>`);return}
+  const head=`<h1>통계</h1><div class="tabs"><button onclick="daily()">일별</button><button class="${P.m?'on':''}" onclick="period(false)">월간</button><button class="${P.m?'':'on'}" onclick="period(true)">연간</button></div>
   <div class="flex"><button onclick="move(-1)">‹</button><b>${P.y}년${P.m?' '+P.m+'월':''}</b><button onclick="move(1)">›</button></div><p></p>`;
   if(!S){main.innerHTML=head+'불러오는 중';return}
   const line=(a,b,m)=>`<div class="flex"><span>${a}</span><b>${b}</b></div><div class="bar" style="width:${b/m*100}%"></div>`;
